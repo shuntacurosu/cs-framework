@@ -11,7 +11,7 @@ prose instructions and the closer to code that enforces it.
 | Static analysis | `csfw check`: reaction references, variable binding, type flow through reactions, unhandled outcomes, unreachable actions (CS1xx, CS2xx); concept independence from source (CS3xx). Runs when an `App` is built and after every agent edit. |
 | Verification | Runtime contracts on every call; concept invariants after every action; application invariants when a flow settles; transactional flows. `csfw explore` model-checks the real implementation within a bound (CS4xx). `csfw mutate` proves the tests pin down every reaction (CS501). |
 | Prose | One short `AGENTS.md` per project for decisions no check can make, plus each rule's `why`/`fix`, delivered by the check itself (`csfw explain`). |
-| Human review | Not required. `csfw spec` renders the whole design compactly for whoever needs to read it, human or agent. |
+| Human review | Not of code. The user owns the requirements (invariants and scenarios); the implementing agent cannot change them (permission rules, hooks, shell guard, and `csfw guard` in CI). `csfw spec` renders the design for anyone who needs to read it. |
 
 ## Model
 

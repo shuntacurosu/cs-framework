@@ -128,6 +128,19 @@ _RULES = [
     Rule("CS501", "error", "surviving mutant",
          "The tests still pass after this reaction was weakened, so they do not pin it down.",
          "Add a scenario test that fails without this exact reaction behavior."),
+    # --- requirements (owned by the user, not the implementing agent) ---
+    Rule("CS601", "error", "requirement invariant not installed",
+         "Invariants in the requirements module state the owner's intent; an app that "
+         "leaves one out silently weakens the specification.",
+         "Pass every invariant from the requirements module to App(invariants=[...])."),
+    Rule("CS602", "error", "protected file changed",
+         "Requirements, configuration and gates belong to the user. If the implementing "
+         "agent could change them, any implementation could be made to pass.",
+         "Undo the change and satisfy the requirement through concepts and reactions. "
+         "If the requirement itself is wrong, ask the user."),
+    Rule("CS603", "error", "scenario failed",
+         "A scenario is behavior the requirements owner said must (or must not) happen.",
+         "Change concepts or reactions until it passes; never edit the scenario."),
     # --- meta ---
     Rule("CS901", "error", "stale suppression",
          "An allow entry matches nothing; stale suppressions hide future problems.",

@@ -16,10 +16,14 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 
 from .diagnostics import Diagnostic, SpecError
 from .engine import MUTANT_ENV, App
 from .reaction import Reaction, Var
+from .scenario import Scenario, run_scenarios
+
+T = TypeVar("T")
 
 
 class BaselineError(Exception):
@@ -102,19 +106,27 @@ class MutationResult:
                 f"{len(self.invalid)} skipped as invalid definitions")
 
 
-def _valid(factory: Callable[[], App], key: str) -> bool:
+def _with_mutant(key: str, fn: Callable[[], T]) -> T:
     previous = os.environ.get(MUTANT_ENV)
     os.environ[MUTANT_ENV] = key
     try:
-        factory()
-        return True
-    except SpecError:
-        return False
+        return fn()
     finally:
         if previous is None:
             os.environ.pop(MUTANT_ENV, None)
         else:
             os.environ[MUTANT_ENV] = previous
+
+
+def _valid(factory: Callable[[], App], key: str) -> bool:
+    def build() -> bool:
+        try:
+            factory()
+            return True
+        except SpecError:
+            return False
+
+    return _with_mutant(key, build)
 
 
 def resolve_command(command: Sequence[str]) -> list[str]:
@@ -146,21 +158,34 @@ def run_tests_output(
 
 def mutate(
     factory: Callable[[], App], command: Sequence[str], cwd: Path,
-    jobs: int = 4, timeout: float = 300.0,
+    jobs: int = 4, timeout: float = 300.0, scenarios: Sequence[Scenario] = (),
 ) -> MutationResult:
+    """Scenarios from the requirements run first, in process; the test command runs
+    only for mutants the scenarios do not already kill."""
     ok, output = run_tests_output(command, cwd, None, timeout)
     if not ok:
         raise BaselineError(
             f"the test command fails without any mutant: {' '.join(command)}\n{output}"
         )
+    if baseline := run_scenarios(factory, scenarios):
+        raise BaselineError(
+            "scenarios fail without any mutant: " + ", ".join(d.subject for d in baseline)
+        )
     app = factory()
     candidates = mutants(app.reactions)
     valid = [m for m in candidates if _valid(factory, m.key)]
     invalid = [m for m in candidates if m not in valid]
+    by_scenario = {m.key for m in valid if scenarios and _with_mutant(
+        m.key, lambda: bool(run_scenarios(factory, scenarios)))}
+    remaining = [m for m in valid if m.key not in by_scenario]
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        passed = list(pool.map(lambda m: run_tests(command, cwd, m.key, timeout), valid))
-    killed = [m for m, ok in zip(valid, passed, strict=True) if not ok]
-    survived = [m for m, ok in zip(valid, passed, strict=True) if ok]
+        passed = dict(zip(
+            (m.key for m in remaining),
+            pool.map(lambda m: run_tests(command, cwd, m.key, timeout), remaining),
+            strict=True,
+        ))
+    killed = [m for m in valid if m.key in by_scenario or not passed[m.key]]
+    survived = [m for m in valid if m.key not in by_scenario and passed[m.key]]
     diags = [Diagnostic("CS501", m.key, f"tests pass after: {m.description}", "mutate")
              for m in survived]
     return MutationResult(killed, survived, invalid, diags)

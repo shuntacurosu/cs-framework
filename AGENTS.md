@@ -19,7 +19,11 @@ stop. CI runs the same gate. Read their output; do not work around it.
 4. **The runtime has no dependencies.** Dev tools are fine in the `dev` group.
 5. **Suppressions need a reason a reviewer would accept.** An `[tool.csfw.allow]`
    entry that only makes a gate pass is a bug, and stale entries fail the gate.
-6. **Keep the example honest.** `examples/todo` is the dogfood: every gate runs
+6. **Requirements are the user's.** In a csfw project the requirements module and
+   other protected paths are never changed by the implementing agent, and a guard
+   that the agent itself could switch off is not a guard. New protection belongs in
+   the strongest layer available: CI over permission rules over hooks.
+7. **Keep the example honest.** `examples/todo` is the dogfood: every gate runs
    on it. Equivalent mutants mean a redundant pattern; remove the redundancy rather
    than suppressing the mutant.
 

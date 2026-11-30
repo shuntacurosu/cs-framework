@@ -119,19 +119,21 @@ def test_hook_pre_edit_guards_the_editable_area(
 ) -> None:
     root = make_project(tmp_path, extra='[tool.csfw.agent]\neditable = ["src", "tests/"]\n')
     inside = {"tool_input": {"file_path": str(root / "src" / "a.py")}}
-    outside = {"tool_input": {"file_path": str(root / "pyproject.toml")}}
+    outside = {"tool_input": {"file_path": str(root / "README.md")}}
     assert run(root, "hook", "pre-edit", stdin=inside, monkeypatch=monkeypatch) == 0
     assert run(root, "hook", "pre-edit", stdin=outside, monkeypatch=monkeypatch) == 2
     assert "outside the editable area" in capsys.readouterr().err
     assert run(root, "hook", "pre-edit", stdin={}, monkeypatch=monkeypatch) == 0
 
 
-def test_hook_pre_edit_without_editable_allows_all(
+def test_hook_pre_edit_without_editable_allows_all_but_protected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = make_project(tmp_path)
-    edit = {"tool_input": {"file_path": str(root / "pyproject.toml")}}
+    edit = {"tool_input": {"file_path": str(root / "tinyapp.py")}}
     assert run(root, "hook", "pre-edit", stdin=edit, monkeypatch=monkeypatch) == 0
+    config = {"tool_input": {"file_path": str(root / "pyproject.toml")}}
+    assert run(root, "hook", "pre-edit", stdin=config, monkeypatch=monkeypatch) == 2
 
 
 def test_hook_post_edit_feeds_back_failures(

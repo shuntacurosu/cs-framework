@@ -44,6 +44,11 @@ app = "todo_app.app:build_app"
 pythonpath = ["examples/todo"]
 test = ["python", "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "examples/todo/tests"]
 
+[tool.csfw.requirements]
+module = "todo_requirements"
+paths = ["examples/todo/todo_requirements"]
+base = "HEAD"
+
 [tool.csfw.allow]
 "CS202 Requesting/respond:Responded" = "a successful response is terminal: it goes back to the caller"
 "CS406 NoDoubleResponse" = "safety net that fires only when another reaction is wrong; test_safety_net proves it works"

@@ -4,6 +4,7 @@ on:
   push:
     branches: [master, v2]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 jobs:
   gate:
@@ -24,5 +25,22 @@ jobs:
       - name: tests (fails if any rule is never triggered)
         run: uv run pytest
       - run: uv run csfw check
+      - run: uv run csfw scenarios
       - run: uv run csfw explore
       - run: uv run csfw mutate --jobs 4
+
+  # The guarantee behind every local guard: outside the agent's reach, protected
+  # files (requirements, configuration, gates) must match the base branch unless the
+  # owner approved the change by labelling the pull request.
+  requirements-guard:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: protected files unchanged
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'requirements-approved') }}
+        run: uv run csfw guard --base "origin/${{ github.base_ref }}"

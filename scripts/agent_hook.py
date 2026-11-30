@@ -49,6 +49,7 @@ def stop(data: dict[str, object]) -> list[str]:
         ("pyright", [PY, "-m", "pyright"]),
         ("pytest (includes rule coverage)", [PY, "-m", "pytest", "-q"]),
         ("csfw check", [PY, "-m", "csfw", "check"]),
+        ("csfw scenarios", [PY, "-m", "csfw", "scenarios"]),
         ("csfw explore", [PY, "-m", "csfw", "explore"]),
         ("csfw mutate", [PY, "-m", "csfw", "mutate", "--jobs", "4"]),
     ]:

@@ -3,10 +3,13 @@
     csfw check     definitions, reaction graph, concept source (CS1xx-CS3xx)
     csfw explore   bounded exhaustive exploration of the implementation (CS4xx)
     csfw mutate    reaction-level mutation testing against the test command (CS501)
-    csfw verify    check + explore + tests: the full gate
+    csfw scenarios requirement scenarios (CS603)
+    csfw verify    check + scenarios + explore + tests: the full gate
+    csfw guard     protected files unchanged against a base revision (CS602)
     csfw spec      compact rendering of the whole application
     csfw explain   rationale and fix for a rule code
-    csfw hook      Claude Code hook entry points (pre-edit, post-edit, stop)
+    csfw hook      Claude Code hook entry points
+    csfw agent-settings  recommended .claude/settings.json for this project
 """
 
 from __future__ import annotations
@@ -21,12 +24,17 @@ from typing import Any
 from . import config as config_mod
 from .diagnostics import RULES, Diagnostic, SpecError, apply_allow
 from .explore import explore
+from .guard import GitError, changed_vs, compare_and_restore, snapshot
 from .lint import concept_files, lint_files
 from .mutate import BaselineError, mutate, run_tests
+from .scenario import run_scenarios
 from .spec import render_json, render_text
+
+CHECK_SCOPE = ("CS1", "CS2", "CS3", "CS6", "CS9")
 
 
 def _check(cfg: config_mod.Config) -> list[Diagnostic]:
+    app = None
     try:
         factory = cfg.factory()
         app = factory()
@@ -38,7 +46,29 @@ def _check(cfg: config_mod.Config) -> list[Diagnostic]:
     except Exception as exc:
         return [Diagnostic("CS903", cfg.app, f"{type(exc).__name__}: {exc}")]
     diags += lint_files(concept_files(type(c) for c in concepts), cfg.root)
+    if app is not None:
+        diags += _requirement_invariants(cfg, app)
     return diags
+
+
+def _requirement_invariants(cfg: config_mod.Config, app: Any) -> list[Diagnostic]:
+    try:
+        invariants, _ = cfg.load_requirements()
+    except config_mod.ConfigError as exc:
+        return [Diagnostic("CS903", str(cfg.requirements), str(exc))]
+    installed = {id(i) for i in app.invariants}
+    return [Diagnostic("CS601", inv.name,
+                       f"requirement invariant '{inv.name}' is not passed to the App")
+            for inv in invariants if id(inv) not in installed]
+
+
+def _scenarios(cfg: config_mod.Config) -> tuple[list[Diagnostic], int]:
+    try:
+        _, scenarios = cfg.load_requirements()
+    except config_mod.ConfigError as exc:
+        return [Diagnostic("CS903", str(cfg.requirements), str(exc))], 0
+    found = run_scenarios(cfg.factory(), scenarios)
+    return _scoped(cfg, found, ("CS6",)), len(scenarios)
 
 
 def _scoped(
@@ -66,8 +96,27 @@ def _emit(diags: list[Diagnostic], as_json: bool, summary: str, stream: Any = No
 
 
 def cmd_check(cfg: config_mod.Config, as_json: bool) -> int:
-    diags = _scoped(cfg, _check(cfg), ("CS1", "CS2", "CS3", "CS9"))
+    diags = _scoped(cfg, _check(cfg), CHECK_SCOPE)
     _emit(diags, as_json, f"csfw check: {_count(diags)}")
+    return 1 if diags else 0
+
+
+def cmd_scenarios(cfg: config_mod.Config, as_json: bool) -> int:
+    diags, count = _scenarios(cfg)
+    _emit(diags, as_json, f"csfw scenarios: {count} scenario(s); {_count(diags)}")
+    return 1 if diags else 0
+
+
+def cmd_guard(cfg: config_mod.Config, as_json: bool, base: str | None) -> int:
+    ref = base or cfg.base
+    try:
+        changed = changed_vs(cfg.root, cfg.protected, ref)
+    except GitError as exc:
+        print(f"csfw guard: {exc}", file=sys.stderr)
+        return 1
+    diags = [Diagnostic("CS602", rel, f"{rel} differs from {ref}") for rel in changed]
+    _emit(diags, as_json, f"csfw guard: {len(cfg.protected)} protected path(s) vs {ref}; "
+                          f"{_count(diags)}")
     return 1 if diags else 0
 
 
@@ -87,8 +136,9 @@ def cmd_explore(cfg: config_mod.Config, as_json: bool, depth: int | None) -> int
 
 def cmd_mutate(cfg: config_mod.Config, as_json: bool, jobs: int) -> int:
     try:
-        result = mutate(cfg.factory(), cfg.test, cfg.root, jobs=jobs)
-    except BaselineError as exc:
+        _, scenarios = cfg.load_requirements()
+        result = mutate(cfg.factory(), cfg.test, cfg.root, jobs=jobs, scenarios=scenarios)
+    except (BaselineError, config_mod.ConfigError) as exc:
         print(f"csfw mutate: {exc}", file=sys.stderr)
         return 1
     diags = _scoped(cfg, result.diagnostics, ("CS5",))
@@ -97,9 +147,12 @@ def cmd_mutate(cfg: config_mod.Config, as_json: bool, jobs: int) -> int:
 
 
 def cmd_verify(cfg: config_mod.Config, as_json: bool, stream: Any = None) -> int:
-    diags = _scoped(cfg, _check(cfg), ("CS1", "CS2", "CS3", "CS9"))
+    diags = _scoped(cfg, _check(cfg), CHECK_SCOPE)
     parts = [f"check {'ok' if not diags else 'FAILED'}"]
     if not any(d.code == "CS903" or d.severity == "error" for d in diags):
+        found, count = _scenarios(cfg)
+        diags += found
+        parts.append(f"scenarios {count} {'ok' if not found else 'FAILED'}")
         found, summary = _explore(cfg, None)
         diags += found
         parts.append(summary.removeprefix("csfw "))
@@ -143,31 +196,64 @@ def _edited_path(data: dict[str, Any]) -> Path | None:
     return Path(raw) if raw else None
 
 
-def hook_pre(cfg: config_mod.Config) -> int:
-    """PreToolUse on Edit/Write: block edits outside [tool.csfw.agent] editable."""
-    path = _edited_path(_hook_input())
-    if path is None or not cfg.editable:
-        return 0
+def _relative(cfg: config_mod.Config, path: Path) -> str:
     try:
-        rel = path.resolve().relative_to(cfg.root.resolve()).as_posix()
+        return path.resolve().relative_to(cfg.root.resolve()).as_posix()
     except ValueError:
-        rel = path.as_posix()
-    if any(rel == e.rstrip("/") or rel.startswith(e.rstrip("/") + "/") for e in cfg.editable):
+        return path.as_posix()
+
+
+def _within(rel: str, entries: Sequence[str]) -> bool:
+    return any(rel == e.rstrip("/") or rel.startswith(e.rstrip("/") + "/") for e in entries)
+
+
+def hook_pre(cfg: config_mod.Config) -> int:
+    """PreToolUse on file tools: block protected paths and anything outside editable."""
+    path = _edited_path(_hook_input())
+    if path is None:
         return 0
-    sys.stderr.write(
-        f"csfw: '{rel}' is outside the editable area {cfg.editable}. Configuration, the "
-        f"allow list and the framework are fixed; express the change as concepts, "
-        f"reactions or tests instead.\n"
-    )
+    rel = _relative(cfg, path)
+    if _within(rel, cfg.protected):
+        sys.stderr.write(
+            f"csfw: '{rel}' is protected (requirements, configuration and gates belong to "
+            f"the user). Satisfy the requirement through concepts and reactions; if the "
+            f"requirement itself is wrong, ask the user.\n"
+        )
+        return 2
+    if cfg.editable and not _within(rel, cfg.editable):
+        sys.stderr.write(
+            f"csfw: '{rel}' is outside the editable area {cfg.editable}. Express the change "
+            f"as concepts, reactions or tests instead.\n"
+        )
+        return 2
+    return 0
+
+
+def hook_pre_shell(cfg: config_mod.Config) -> int:
+    """PreToolUse on Bash/PowerShell: remember the protected files before the command."""
+    _hook_input()
+    snapshot(cfg.root, cfg.protected)
+    return 0
+
+
+def hook_post_shell(cfg: config_mod.Config) -> int:
+    """PostToolUse on Bash/PowerShell: undo whatever the command did to protected files."""
+    _hook_input()
+    changed = compare_and_restore(cfg.root, cfg.protected)
+    if not changed:
+        return 0
+    diags = [Diagnostic("CS602", rel, f"the last command changed {rel}; it was restored")
+             for rel in changed]
+    _emit(diags, False, "protected files were restored; do not change them.", sys.stderr)
     return 2
 
 
 def hook_post(cfg: config_mod.Config) -> int:
-    """PostToolUse on Edit/Write: feed check failures straight back to the agent."""
+    """PostToolUse on file tools: feed check failures straight back to the agent."""
     path = _edited_path(_hook_input())
     if path is None or path.suffix not in (".py", ".toml"):
         return 0
-    diags = _scoped(cfg, _check(cfg), ("CS1", "CS2", "CS3", "CS9"))
+    diags = _scoped(cfg, _check(cfg), CHECK_SCOPE)
     if not diags:
         return 0
     sys.stderr.write(f"csfw check failed after editing {path.name}:\n\n")
@@ -185,6 +271,44 @@ def hook_stop(cfg: config_mod.Config) -> int:
     return 2
 
 
+HOOKS = {
+    "pre-edit": hook_pre,
+    "post-edit": hook_post,
+    "pre-shell": hook_pre_shell,
+    "post-shell": hook_post_shell,
+    "stop": hook_stop,
+}
+
+
+def agent_settings(cfg: config_mod.Config) -> dict[str, Any]:
+    """Recommended .claude/settings.json for a csfw project.
+
+    Deny rules are enforced by Claude Code itself in every permission mode; the hooks
+    add what rules cannot express. Neither reaches outside the harness, so CI must run
+    `csfw guard` too.
+    """
+    def cmd(event: str) -> dict[str, Any]:
+        return {"type": "command", "command": f"csfw hook {event}"}
+
+    files = "Edit|Write|MultiEdit|NotebookEdit"
+    shells = "Bash|PowerShell"
+    deny = []
+    for entry in cfg.protected:
+        target = cfg.root / entry
+        anchored = "/" + entry.strip("/")
+        deny.append(f"Edit({anchored}/**)" if target.is_dir() else f"Edit({anchored})")
+    return {
+        "permissions": {"deny": deny},
+        "hooks": {
+            "PreToolUse": [{"matcher": files, "hooks": [cmd("pre-edit")]},
+                           {"matcher": shells, "hooks": [cmd("pre-shell")]}],
+            "PostToolUse": [{"matcher": files, "hooks": [cmd("post-edit")]},
+                            {"matcher": shells, "hooks": [cmd("post-shell")]}],
+            "Stop": [{"hooks": [cmd("stop")]}],
+        },
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="csfw", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -192,16 +316,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--project", type=Path, default=None, help="project directory")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check")
+    sub.add_parser("scenarios")
     p_explore = sub.add_parser("explore")
     p_explore.add_argument("--depth", type=int, default=None)
     p_mutate = sub.add_parser("mutate")
     p_mutate.add_argument("--jobs", type=int, default=4)
     sub.add_parser("verify")
+    p_guard = sub.add_parser("guard")
+    p_guard.add_argument("--base", default=None)
     sub.add_parser("spec")
+    sub.add_parser("agent-settings")
     p_explain = sub.add_parser("explain")
     p_explain.add_argument("code")
     p_hook = sub.add_parser("hook")
-    p_hook.add_argument("event", choices=["pre-edit", "post-edit", "stop"])
+    p_hook.add_argument("event", choices=sorted(HOOKS))
     args = parser.parse_args(argv)
 
     if args.command == "explain":
@@ -216,15 +344,22 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "check":
         return cmd_check(cfg, args.json)
+    if args.command == "scenarios":
+        return cmd_scenarios(cfg, args.json)
     if args.command == "explore":
         return cmd_explore(cfg, args.json, args.depth)
     if args.command == "mutate":
         return cmd_mutate(cfg, args.json, args.jobs)
     if args.command == "verify":
         return cmd_verify(cfg, args.json)
+    if args.command == "guard":
+        return cmd_guard(cfg, args.json, args.base)
     if args.command == "spec":
         return cmd_spec(cfg, args.json)
-    return {"pre-edit": hook_pre, "post-edit": hook_post, "stop": hook_stop}[args.event](cfg)
+    if args.command == "agent-settings":
+        print(json.dumps(agent_settings(cfg), indent=2))
+        return 0
+    return HOOKS[args.event](cfg)
 
 
 if __name__ == "__main__":

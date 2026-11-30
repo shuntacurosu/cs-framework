@@ -24,7 +24,7 @@ AI エージェントが書き、人間が1行ずつレビューしないソフ�
 | 静的解析 | `csfw check`（CS1xx〜3xx）。App を作るとき、そしてエージェントが編集するたびに走る |
 | 検証 | 実行時の契約、concept の invariant、settled 時のアプリ invariant、トランザクション。`csfw explore`（CS4xx）と `csfw mutate`（CS501） |
 | 文章 | 機械にできない判断だけを書いた短い AGENTS.md。ルールの理由と直し方は検査結果と一緒に届く（`csfw explain`） |
-| 人間のレビュー | 不要。`csfw spec` が設計全体を短い文章で出力する |
+| 人間のレビュー | コードのレビューは不要。人間が持つのは requirements（invariant と ok/nok シナリオ）だけ。エージェントには編集させず、hook・権限ルール・シェル実行の監視・CI の4段で守る |
 
 使い方、設定、hook の設定例は [README.md](README.md) を、実行の意味論と元になった研究は
 [docs/design.md](docs/design.md) を参照してください。

@@ -28,6 +28,9 @@ class Config:
     allow: dict[str, str] = field(default_factory=dict)
     explore: ExploreConfig = field(default_factory=ExploreConfig)
     editable: list[str] = field(default_factory=list)
+    protected: list[str] = field(default_factory=list)
+    requirements: str | None = None  # module exposing INVARIANTS and SCENARIOS
+    base: str = "HEAD"  # revision protected files are compared against by `csfw guard`
 
     def factory(self) -> Callable[[], App]:
         for p in self.pythonpath:
@@ -45,6 +48,19 @@ class Config:
         if not callable(fn):
             raise ConfigError(f"{module_name} has no callable {attr!r}")
         return typing.cast(Callable[[], App], fn)
+
+    def load_requirements(self) -> tuple[list[Any], list[Any]]:
+        """(INVARIANTS, SCENARIOS) from the requirements module, or empty lists."""
+        if self.requirements is None:
+            return [], []
+        self.factory()  # puts pythonpath in place
+        try:
+            module = importlib.import_module(self.requirements)
+        except Exception as exc:
+            raise ConfigError(
+                f"cannot import requirements {self.requirements}: {type(exc).__name__}: {exc}"
+            ) from exc
+        return list(getattr(module, "INVARIANTS", [])), list(getattr(module, "SCENARIOS", []))
 
 
 def find_pyproject(start: Path) -> Path:
@@ -64,6 +80,8 @@ def load(start: Path | None = None) -> Config:
     if "app" not in raw:
         raise ConfigError(f"{path}: [tool.csfw] needs app = 'package.module:factory'")
     ex = raw.get("explore", {})
+    agent = raw.get("agent", {})
+    req = raw.get("requirements", {})
     cfg = Config(
         root=path.parent,
         app=raw["app"],
@@ -75,8 +93,12 @@ def load(start: Path | None = None) -> Config:
             max_inputs=int(ex.get("max_inputs", 64)),
             domains={str(k): list(v) for k, v in ex.get("domains", {}).items()},
         ),
-        editable=list(raw.get("agent", {}).get("editable", [])),
+        editable=list(agent.get("editable", [])),
+        requirements=req.get("module"),
+        base=str(req.get("base", "HEAD")),
     )
+    defaults = ["pyproject.toml", ".claude/settings.json", ".github"]
+    cfg.protected = [*req.get("paths", []), *agent.get("protected", defaults)]
     if "test" in raw:
         cfg.test = list(raw["test"])
     return cfg

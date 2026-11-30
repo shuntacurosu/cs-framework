@@ -70,8 +70,15 @@ The complete example, with tests, is in [`examples/todo`](examples/todo).
 app = "myapp.app:build_app"        # factory returning an App
 test = ["python", "-m", "pytest", "-q", "-x"]
 
+[tool.csfw.requirements]           # owned by the user, never by the implementing agent
+module = "myapp_requirements"      # exposes INVARIANTS and SCENARIOS
+paths = ["src/myapp_requirements"]
+base = "HEAD"                      # what `csfw guard` compares against locally
+
 [tool.csfw.agent]
 editable = ["src/myapp/concepts", "src/myapp/reactions.py", "tests"]
+# protected defaults to the requirements paths plus
+# ["pyproject.toml", ".claude/settings.json", ".github"]
 
 [tool.csfw.explore]
 depth = 3
@@ -83,37 +90,51 @@ depth = 3
 Keep concepts in their own modules (one or more concepts per file, nothing else), and
 reactions and the app factory elsewhere.
 
-### Claude Code hooks
+### Requirements: what the user owns
 
-```json
-{
-  "hooks": {
-    "PreToolUse":  [{"matcher": "Edit|Write|MultiEdit",
-                     "hooks": [{"type": "command", "command": "csfw hook pre-edit"}]}],
-    "PostToolUse": [{"matcher": "Edit|Write|MultiEdit",
-                     "hooks": [{"type": "command", "command": "csfw hook post-edit"}]}],
-    "Stop":        [{"hooks": [{"type": "command", "command": "csfw hook stop"}]}]
-  }
-}
-```
+The user states intent; the agent implements it. Intent is two things:
 
-- `pre-edit` blocks edits outside `[tool.csfw.agent] editable`, so the engine,
-  configuration and allow list stay fixed.
+- **Invariants** (`INVARIANTS`): properties every settled state must satisfy. The app
+  must install every one of them (`CS601` otherwise), so the agent cannot drop one.
+- **Scenarios** (`SCENARIOS`): concrete sequences that must commit, or must be
+  rejected, with exact expected query results (`csfw scenarios`, `CS603`). They also
+  kill mutants in `csfw mutate`, before the agent's own tests run.
+
+If the agent could edit these it could make any implementation pass (in Cunha's
+experiments the model once "satisfied" an invariant by forbidding the feature). They
+are protected in layers, from weakest to strongest:
+
+| Layer | Mechanism | Limit |
+|---|---|---|
+| Hook | `pre-edit` rejects file-tool edits of protected paths | file tools only |
+| Permission rules | `Edit(/path/**)` deny rules, enforced by Claude Code in every mode | shell writes are covered only for redirects and a few commands |
+| Shell guard | `pre-shell` snapshots protected files, `post-shell` restores whatever the command changed (`CS602`) | a command could tamper with the snapshot too |
+| Sandbox | `sandbox.filesystem.denyWrite` | not available on native Windows |
+| **CI** | `csfw guard --base origin/<base>` fails a pull request that changes protected files unless the owner labels it `requirements-approved` | the real guarantee |
+
+### Claude Code settings
+
+`csfw agent-settings` prints the recommended `.claude/settings.json` for the project:
+permission deny rules for every protected path, and these hooks.
+
+- `pre-edit` blocks protected paths and anything outside `editable`.
 - `post-edit` runs `csfw check` and returns failures to the agent immediately.
+- `pre-shell` / `post-shell` (Bash and PowerShell) restore protected files a command
+  changed.
 - `stop` refuses to let the agent finish while `csfw verify` fails.
-
-Hooks guard the file tools only. Shell commands can still write files, so CI runs
-the same gate.
 
 ## Commands
 
 | Command | Checks | Codes |
 |---|---|---|
-| `csfw check` | definitions, reaction graph, concept source | CS1xx–CS3xx |
+| `csfw check` | definitions, reaction graph, concept source, installed requirement invariants | CS1xx–CS3xx, CS601 |
+| `csfw scenarios` | requirement scenarios | CS603 |
 | `csfw explore [--depth N]` | bounded exhaustive exploration of the implementation | CS4xx |
-| `csfw mutate [--jobs N]` | tests fail for every weakened reaction | CS501 |
-| `csfw verify` | check + explore + tests | |
+| `csfw mutate [--jobs N]` | scenarios and tests fail for every weakened reaction | CS501 |
+| `csfw verify` | check + scenarios + explore + tests | |
+| `csfw guard [--base REF]` | protected files unchanged against a revision | CS602 |
 | `csfw spec` | compact rendering of the whole app | |
+| `csfw agent-settings` | recommended `.claude/settings.json` | |
 | `csfw explain CODE` | why the rule exists and how to fix it | |
 
 All commands accept `--json` and exit non-zero on any unsuppressed finding.
