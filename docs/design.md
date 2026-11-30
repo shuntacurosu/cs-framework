@@ -51,6 +51,19 @@ first counterexample is a shortest one. Inputs are guided by the reactions thems
 returned by earlier actions are fed into same-named inputs. The bound is explicit and
 reported; a clean result means "no counterexample within depth N", not a proof.
 
+## Who can change what
+
+The implementing agent works as a separate GitHub identity (a bot) with write access,
+no admin rights and no `workflow` scope, and the owner's own credentials are not on
+the machine the agent runs on. So:
+
+* The agent can push branches and open pull requests; CI must pass to merge.
+* It cannot change CI workflows (GitHub rejects the push without `workflow` scope),
+  branch rules (admin only), or protected paths (CODEOWNERS, which GitHub reads from
+  the base branch, requires the owner's review; `requirements-guard`, run with the
+  base branch's own csfw, requires the owner's approval of the exact head commit).
+* The owner changes requirements and gates through their own pull requests.
+
 ## Lineage
 
 * Meng & Jackson, *What You See Is What It Does* (Onward! 2025, arXiv:2508.14511):
