@@ -3,15 +3,15 @@ name: requirements
 # Protected files (requirements, configuration, gates) may change only with the
 # owner's approval of the exact commit being merged.
 #
-# - It lives in its own workflow so that re-running it on a review event never marks
-#   the CI gate jobs as skipped, which GitHub would count as passing.
+# - It lives in its own workflow so that re-running it never touches the CI gate jobs.
+# - It runs only for pushes to the pull request. A review does not change the commits;
+#   requirements-review.yml then re-runs THIS run, so its new result replaces the old
+#   one instead of sitting beside it (GitHub keeps both, and the stale failure blocks).
 # - The check runs the BASE branch's csfw and configuration in a separate worktree;
 #   the pull request is only the thing being compared, so it cannot weaken the check
 #   that judges it.
 on:
   pull_request:
-  pull_request_review:
-    types: [submitted, dismissed]
 
 permissions:
   contents: read
