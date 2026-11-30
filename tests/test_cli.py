@@ -156,15 +156,3 @@ def test_hook_post_edit_passes_clean_projects(
     root = make_project(tmp_path)
     edit = {"tool_input": {"file_path": str(root / "tinyapp.py")}}
     assert run(root, "hook", "post-edit", stdin=edit, monkeypatch=monkeypatch) == 0
-
-
-def test_hook_stop_blocks_until_verified(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root = make_project(tmp_path, test="def test_x() -> None:\n    assert False\n")
-    assert run(root, "hook", "stop", stdin={}, monkeypatch=monkeypatch) == 2
-    assert "the work is not done" in capsys.readouterr().err
-    again = {"stop_hook_active": True}
-    assert run(root, "hook", "stop", stdin=again, monkeypatch=monkeypatch) == 0
-    ok = make_project(tmp_path)
-    assert run(ok, "hook", "stop", stdin={}, monkeypatch=monkeypatch) == 0

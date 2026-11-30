@@ -126,7 +126,11 @@ permission deny rules for every protected path, and these hooks.
 - `post-edit` runs `csfw check` and returns failures to the agent immediately.
 - `pre-shell` / `post-shell` (Bash and PowerShell) restore protected files a command
   changed.
-- `stop` refuses to let the agent finish while `csfw verify` fails.
+- `stop` refuses to let the agent finish while `csfw verify` fails, within a retry
+  budget (`[tool.csfw.agent] max_stop_retries`, default 3). Two identical failures in
+  a row mean no progress: the work is handed to the user at once, with a summary
+  shown in the session and written to `.csfw/handoff.md`.
+- `prompt` (UserPromptSubmit) restarts the budget when the user gives a new instruction.
 
 ## Commands
 

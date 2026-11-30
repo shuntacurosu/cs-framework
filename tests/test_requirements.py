@@ -250,6 +250,7 @@ def test_agent_settings(project: Path, capsys: pytest.CaptureFixture[str]) -> No
         "PreToolUse": ["csfw hook pre-edit", "csfw hook pre-shell"],
         "PostToolUse": ["csfw hook post-edit", "csfw hook post-shell"],
         "Stop": ["csfw hook stop"],
+        "UserPromptSubmit": ["csfw hook prompt"],
     }
 
 

@@ -32,6 +32,7 @@ class Config:
     requirements: str | None = None  # module exposing INVARIANTS and SCENARIOS
     base: str = "HEAD"  # revision protected files are compared against by `csfw guard`
     proposals: str = ".csfw/proposals.py"  # where explore proposes regression scenarios
+    max_stop_retries: int = 3  # failed Stop attempts before handing off to the user
 
     def factory(self) -> Callable[[], App]:
         for p in self.pythonpath:
@@ -95,6 +96,7 @@ def load(start: Path | None = None) -> Config:
             domains={str(k): list(v) for k, v in ex.get("domains", {}).items()},
         ),
         editable=list(agent.get("editable", [])),
+        max_stop_retries=int(agent.get("max_stop_retries", 3)),
         requirements=req.get("module"),
         base=str(req.get("base", "HEAD")),
         proposals=str(req.get("proposals", ".csfw/proposals.py")),

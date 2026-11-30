@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import sys
 from collections.abc import Sequence
@@ -26,7 +27,7 @@ from . import config as config_mod
 from . import proposals as proposals_mod
 from .diagnostics import RULES, Diagnostic, SpecError, apply_allow
 from .explore import explore
-from .guard import GitError, changed_vs, compare_and_restore, snapshot
+from .guard import STATE_DIR, GitError, changed_vs, compare_and_restore, snapshot
 from .lint import concept_files, lint_files
 from .mutate import BaselineError, mutate, run_tests
 from .scenario import run_scenarios
@@ -177,6 +178,12 @@ def cmd_mutate(cfg: config_mod.Config, as_json: bool, jobs: int) -> int:
 
 
 def cmd_verify(cfg: config_mod.Config, as_json: bool, stream: Any = None) -> int:
+    diags, tests_ok, summary = _verify(cfg)
+    _emit(diags, as_json, summary, stream)
+    return 1 if diags or not tests_ok else 0
+
+
+def _verify(cfg: config_mod.Config) -> tuple[list[Diagnostic], bool, str]:
     diags = _scoped(cfg, _check(cfg), CHECK_SCOPE)
     parts = [f"check {'ok' if not diags else 'FAILED'}"]
     if not any(d.code == "CS903" or d.severity == "error" for d in diags):
@@ -188,8 +195,7 @@ def cmd_verify(cfg: config_mod.Config, as_json: bool, stream: Any = None) -> int
         parts.append(summary.removeprefix("csfw "))
     tests_ok = run_tests(cfg.test, cfg.root, None, timeout=600)
     parts.append(f"tests {'ok' if tests_ok else 'FAILED: ' + ' '.join(cfg.test)}")
-    _emit(diags, as_json, "csfw verify: " + "; ".join(parts), stream)
-    return 1 if diags or not tests_ok else 0
+    return diags, tests_ok, "csfw verify: " + "; ".join(parts)
 
 
 def cmd_spec(cfg: config_mod.Config, as_json: bool) -> int:
@@ -292,13 +298,66 @@ def hook_post(cfg: config_mod.Config) -> int:
 
 
 def hook_stop(cfg: config_mod.Config) -> int:
-    """Stop: refuse to finish while the full gate fails (once per stop attempt)."""
-    if _hook_input().get("stop_hook_active"):
+    """Stop: refuse to finish while the full gate fails, up to a retry budget.
+
+    Each failed attempt is counted per session. The agent is sent back to work until
+    the budget is spent or two attempts in a row fail identically (no progress); then
+    the work is handed to the user with a summary instead of looping.
+    """
+    data = _hook_input()
+    budget = StopBudget(cfg.root, str(data.get("session_id") or "default"), cfg.max_stop_retries)
+    diags, tests_ok, summary = _verify(cfg)
+    if not diags and tests_ok:
+        budget.reset()
         return 0
-    if cmd_verify(cfg, False, sys.stderr) == 0:
-        return 0
-    sys.stderr.write("\ncsfw verify failed; the work is not done.\n")
-    return 2
+    failure = sorted(d.key for d in diags) + ([] if tests_ok else ["tests"])
+    attempt, stalled = budget.fail(failure)
+    report = io.StringIO()
+    _emit(diags, False, summary, report)
+    if attempt <= budget.limit and not stalled:
+        sys.stderr.write(report.getvalue())
+        sys.stderr.write(f"\ncsfw verify failed (attempt {attempt}/{budget.limit}); "
+                         f"the work is not done.\n")
+        return 2
+    reason = ("the same failure repeated, so further attempts are unlikely to help"
+              if stalled else f"{budget.limit} attempts did not fix it")
+    handoff = cfg.root / STATE_DIR / "handoff.md"
+    handoff.parent.mkdir(parents=True, exist_ok=True)
+    handoff.write_text(f"# Handed off: {reason}\n\n```\n{report.getvalue()}```\n",
+                       encoding="utf-8")
+    budget.reset()
+    print(json.dumps({"systemMessage": (
+        f"csfw: stopped retrying because {reason}. Remaining problems: {summary}. "
+        f"Details: {handoff.relative_to(cfg.root).as_posix()}")}))
+    return 0
+
+
+def hook_prompt(cfg: config_mod.Config) -> int:
+    """UserPromptSubmit: a new instruction from the user restarts the retry budget."""
+    data = _hook_input()
+    StopBudget(cfg.root, str(data.get("session_id") or "default"), cfg.max_stop_retries).reset()
+    return 0
+
+
+class StopBudget:
+    def __init__(self, root: Path, session: str, limit: int) -> None:
+        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in session)
+        self.path = root / STATE_DIR / "stop" / f"{safe}.json"
+        self.limit = limit
+
+    def fail(self, failure: list[str]) -> tuple[int, bool]:
+        """Record a failed attempt; return (attempt number, stalled)."""
+        state: dict[str, Any] = {}
+        if self.path.is_file():
+            state = json.loads(self.path.read_text(encoding="utf-8"))
+        stalled = state.get("last") == failure
+        attempt = int(state.get("attempts", 0)) + 1
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps({"attempts": attempt, "last": failure}), encoding="utf-8")
+        return attempt, stalled
+
+    def reset(self) -> None:
+        self.path.unlink(missing_ok=True)
 
 
 HOOKS = {
@@ -307,6 +366,7 @@ HOOKS = {
     "pre-shell": hook_pre_shell,
     "post-shell": hook_post_shell,
     "stop": hook_stop,
+    "prompt": hook_prompt,
 }
 
 
@@ -335,6 +395,7 @@ def agent_settings(cfg: config_mod.Config) -> dict[str, Any]:
             "PostToolUse": [{"matcher": files, "hooks": [cmd("post-edit")]},
                             {"matcher": shells, "hooks": [cmd("post-shell")]}],
             "Stop": [{"hooks": [cmd("stop")]}],
+            "UserPromptSubmit": [{"hooks": [cmd("prompt")]}],
         },
     }
 
