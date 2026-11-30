@@ -100,6 +100,11 @@ The user states intent; the agent implements it. Intent is two things:
   rejected, with exact expected query results (`csfw scenarios`, `CS603`). They also
   kill mutants in `csfw mutate`, before the agent's own tests run.
 
+Counterexamples found by `csfw explore` are proposed as regression scenarios in
+`.csfw/proposals.py` (outcome `settles`: it must not break). The proposal outlives the
+agent's fix; `csfw proposals` lists the ones the user has not adopted yet. Once copied
+into `SCENARIOS`, the bug cannot come back without failing a requirement.
+
 If the agent could edit these it could make any implementation pass (in Cunha's
 experiments the model once "satisfied" an invariant by forbidding the feature). They
 are protected in layers, from weakest to strongest:
@@ -133,6 +138,7 @@ permission deny rules for every protected path, and these hooks.
 | `csfw mutate [--jobs N]` | scenarios and tests fail for every weakened reaction | CS501 |
 | `csfw verify` | check + scenarios + explore + tests | |
 | `csfw guard [--base REF]` | protected files unchanged against a revision | CS602 |
+| `csfw proposals` | counterexamples proposed as scenarios, not yet adopted | |
 | `csfw spec` | compact rendering of the whole app | |
 | `csfw agent-settings` | recommended `.claude/settings.json` | |
 | `csfw explain CODE` | why the rule exists and how to fix it | |

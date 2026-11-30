@@ -41,6 +41,16 @@ class ExploreConfig:
     domains: Mapping[str, list[Any]] = field(default_factory=dict)  # "Concept/action.param"
 
 
+@dataclass(frozen=True)
+class Counterexample:
+    """A shortest sequence of entry invocations that ends in a bug."""
+
+    code: str
+    subject: str
+    detail: str
+    steps: tuple[tuple[Any, dict[str, Any]], ...]  # (Action, inputs)
+
+
 @dataclass
 class ExploreResult:
     diagnostics: list[Diagnostic]
@@ -49,6 +59,7 @@ class ExploreResult:
     fired: set[str]
     truncated: bool
     skipped: list[str]
+    counterexamples: list[Counterexample] = field(default_factory=list)
 
     def summary(self) -> str:
         bound = " (state limit reached; raise max_states)" if self.truncated else ""
@@ -68,6 +79,7 @@ def explore(factory: Callable[[], App], cfg: ExploreConfig | None = None) -> Exp
     seen = {_fingerprint(app)}
     frontier: deque[tuple[dict[str, Any], list[Step], Pool]] = deque([(root, [], {})])
     failures: dict[tuple[str, str], Diagnostic] = {}
+    found: list[Counterexample] = []
     fired: set[str] = set()
     flows = 0
     truncated = False
@@ -92,6 +104,8 @@ def explore(factory: Callable[[], App], cfg: ExploreConfig | None = None) -> Exp
                     fired.update(exc.flow.fired)
                     key = (exc.code, exc.subject)
                     if key not in failures:
+                        found.append(Counterexample(exc.code, exc.subject, exc.detail,
+                                                    tuple(steps)))
                         failures[key] = Diagnostic(
                             exc.code, exc.subject, exc.detail, "explore",
                             tuple(_trace(steps, exc)),
@@ -113,7 +127,7 @@ def explore(factory: Callable[[], App], cfg: ExploreConfig | None = None) -> Exp
             diags.append(Diagnostic(
                 "CS406", r.name,
                 f"reaction {r.name} never fired within depth {cfg.depth}", "explore"))
-    return ExploreResult(diags, len(seen), flows, fired, truncated, sorted(skipped))
+    return ExploreResult(diags, len(seen), flows, fired, truncated, sorted(skipped), found)
 
 
 def _trace(steps: list[Step], exc: FlowError) -> list[str]:

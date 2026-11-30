@@ -6,6 +6,7 @@
     csfw scenarios requirement scenarios (CS603)
     csfw verify    check + scenarios + explore + tests: the full gate
     csfw guard     protected files unchanged against a base revision (CS602)
+    csfw proposals counterexamples proposed as regression scenarios, not yet adopted
     csfw spec      compact rendering of the whole application
     csfw explain   rationale and fix for a rule code
     csfw hook      Claude Code hook entry points
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as config_mod
+from . import proposals as proposals_mod
 from .diagnostics import RULES, Diagnostic, SpecError, apply_allow
 from .explore import explore
 from .guard import GitError, changed_vs, compare_and_restore, snapshot
@@ -107,6 +109,29 @@ def cmd_scenarios(cfg: config_mod.Config, as_json: bool) -> int:
     return 1 if diags else 0
 
 
+def cmd_proposals(cfg: config_mod.Config, as_json: bool) -> int:
+    """List proposed regression scenarios not yet adopted. Informational: exit 0."""
+    try:
+        _, scenarios = cfg.load_requirements()
+    except config_mod.ConfigError as exc:
+        print(f"csfw proposals: {exc}", file=sys.stderr)
+        return 1
+    waiting = proposals_mod.pending(cfg.root / cfg.proposals, scenarios)
+    if as_json:
+        print(json.dumps({"file": cfg.proposals, "pending": [
+            {"key": p.key, "code": p.code, "subject": p.subject, "detail": p.detail,
+             "steps": [{"action": s.action_id, "inputs": s.inputs} for s in p.steps]}
+            for p in waiting]}, indent=2, default=repr))
+        return 0
+    for p in waiting:
+        print(f"{p.key} {p.code} {p.subject}: {p.detail}")
+        for i, s in enumerate(p.steps, 1):
+            args = ", ".join(f"{k}={v!r}" for k, v in s.inputs.items())
+            print(f"  {i}. {s.action_id}({args})")
+    print(f"csfw proposals: {len(waiting)} pending in {cfg.proposals}")
+    return 0
+
+
 def cmd_guard(cfg: config_mod.Config, as_json: bool, base: str | None) -> int:
     ref = base or cfg.base
     try:
@@ -125,7 +150,12 @@ def _explore(cfg: config_mod.Config, depth: int | None) -> tuple[list[Diagnostic
         cfg.explore.depth = depth
     result = explore(cfg.factory(), cfg.explore)
     diags = _scoped(cfg, result.diagnostics, ("CS4",))
-    return diags, f"csfw explore: {result.summary()}; {_count(diags)}"
+    summary = f"csfw explore: {result.summary()}; {_count(diags)}"
+    new = proposals_mod.record(cfg.root / cfg.proposals, result.counterexamples)
+    if new:
+        summary += (f"; {len(new)} counterexample(s) proposed as regression scenarios in "
+                    f"{cfg.proposals} for the user to adopt")
+    return diags, summary
 
 
 def cmd_explore(cfg: config_mod.Config, as_json: bool, depth: int | None) -> int:
@@ -324,6 +354,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("verify")
     p_guard = sub.add_parser("guard")
     p_guard.add_argument("--base", default=None)
+    sub.add_parser("proposals")
     sub.add_parser("spec")
     sub.add_parser("agent-settings")
     p_explain = sub.add_parser("explain")
@@ -352,6 +383,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_mutate(cfg, args.json, args.jobs)
     if args.command == "verify":
         return cmd_verify(cfg, args.json)
+    if args.command == "proposals":
+        return cmd_proposals(cfg, args.json)
     if args.command == "guard":
         return cmd_guard(cfg, args.json, args.base)
     if args.command == "spec":

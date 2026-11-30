@@ -1,9 +1,10 @@
 """Scenarios: concrete behaviors the requirements owner says must (or must not) happen.
 
 A scenario is a sequence of entry invocations from a fresh app. Every step but the
-last must commit; the last must end as ``outcome`` (``committed`` for behavior that
-must be possible, ``rejected`` for behavior that must be impossible). ``expect``
-then compares query results exactly.
+last must commit; the last must end as ``outcome``: ``committed`` for behavior that
+must be possible, ``rejected`` for behavior that must be impossible, or ``settles``
+when either is acceptable as long as nothing breaks (no crash, contract or invariant
+violation). ``expect`` then compares query results exactly.
 
 Scenarios live in the requirements module, which agents cannot edit, so they pin
 down intent the way tests written by the implementing agent cannot.
@@ -45,16 +46,19 @@ def expect(q: Query, rows: list[dict[str, Any]], /, **inputs: Any) -> Expect:
     return Expect(q, inputs, rows)
 
 
+Outcome = Literal["committed", "rejected", "settles"]
+
+
 @dataclass(frozen=True)
 class Scenario:
     name: str
     steps: tuple[Step, ...]
-    outcome: Literal["committed", "rejected"] = "committed"
+    outcome: Outcome = "committed"
     expect: tuple[Expect, ...] = field(default_factory=tuple)
 
     def __init__(
         self, name: str, steps: Iterable[Step], *,
-        outcome: Literal["committed", "rejected"] = "committed",
+        outcome: Outcome = "committed",
         expect: Iterable[Expect] = (),
     ) -> None:
         object.__setattr__(self, "name", name)
@@ -85,7 +89,7 @@ def _run(factory: Callable[[], App], sc: Scenario) -> tuple[str, tuple[str, ...]
             return (f"step {i} failed: {exc.detail}",
                     ("flow:", *exc.flow.explain().splitlines()))
         wanted = sc.outcome if i == last else "committed"
-        if flow.status != wanted:
+        if wanted != "settles" and flow.status != wanted:
             why = f" by {flow.rejected_by}: {flow.reason}" if flow.rejected else ""
             return (f"step {i} was {flow.status}{why}, expected {wanted}",
                     ("flow:", *flow.explain().splitlines()))

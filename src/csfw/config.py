@@ -31,6 +31,7 @@ class Config:
     protected: list[str] = field(default_factory=list)
     requirements: str | None = None  # module exposing INVARIANTS and SCENARIOS
     base: str = "HEAD"  # revision protected files are compared against by `csfw guard`
+    proposals: str = ".csfw/proposals.py"  # where explore proposes regression scenarios
 
     def factory(self) -> Callable[[], App]:
         for p in self.pythonpath:
@@ -96,6 +97,7 @@ def load(start: Path | None = None) -> Config:
         editable=list(agent.get("editable", [])),
         requirements=req.get("module"),
         base=str(req.get("base", "HEAD")),
+        proposals=str(req.get("proposals", ".csfw/proposals.py")),
     )
     defaults = ["pyproject.toml", ".claude/settings.json", ".github"]
     cfg.protected = [*req.get("paths", []), *agent.get("protected", defaults)]
