@@ -1,0 +1,36 @@
+name: requirements-review
+
+# When a review is submitted or dismissed, re-run the requirements-guard run of the
+# pull request's head commit. Its new result replaces the old one. Running a second,
+# separate guard here instead would leave the stale failure beside the new success,
+# and GitHub would keep blocking the merge.
+#
+# This job is deliberately not named requirements-guard, so it never creates a check
+# that could stand in for the real one.
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun-guard:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: re-run the guard for the head commit
+        run: |
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow requirements.yml \
+            --event pull_request --commit "$HEAD_SHA" --limit 1 \
+            --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run" ]; then
+            echo "no requirements-guard run for $HEAD_SHA yet; it will see the review itself"
+            exit 0
+          fi
+          gh run watch "$run" -R "$GITHUB_REPOSITORY" > /dev/null || true
+          gh run rerun "$run" -R "$GITHUB_REPOSITORY"
+          echo "re-ran requirements-guard run $run for $HEAD_SHA"
