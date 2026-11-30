@@ -45,7 +45,7 @@ pythonpath = ["examples/todo"]
 test = ["python", "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "examples/todo/tests"]
 
 # Owned by the user. Changing this section, or the paths it names, needs the owner's
-# approval (CODEOWNERS and the requirements-guard check).
+# approval of the exact change (CODEOWNERS and the requirements-guard check).
 [tool.csfw.requirements]
 module = "todo_requirements"
 paths = ["examples/todo/todo_requirements"]
