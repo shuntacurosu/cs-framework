@@ -1,0 +1,54 @@
+name: requirements
+
+# Protected files (requirements, configuration, gates) may change only with the
+# owner's approval of the exact commit being merged.
+#
+# - It lives in its own workflow so that re-running it on a review event never marks
+#   the CI gate jobs as skipped, which GitHub would count as passing.
+# - The check runs the BASE branch's csfw and configuration in a separate worktree;
+#   the pull request is only the thing being compared, so it cannot weaken the check
+#   that judges it.
+on:
+  pull_request:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  requirements-guard:
+    runs-on: ubuntu-latest
+    env:
+      OWNER: shuntacurosu
+      BASE: ${{ github.event.pull_request.base.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: base branch tooling, never the pull request's
+        run: git worktree add "$RUNNER_TEMP/base" "origin/$BASE"
+      - uses: astral-sh/setup-uv@v6
+      - name: protected files unchanged
+        id: guard
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          uv sync --locked
+          uv run csfw guard --base "origin/$BASE" --head "$HEAD_SHA"
+      - name: otherwise, approved by the owner at this exact commit
+        if: steps.guard.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          approvals=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --paginate \
+            --jq ".[] | select(.state == \"APPROVED\" and .user.login == \"$OWNER\" and .commit_id == \"$HEAD_SHA\") | .id" | wc -l)
+          if [ "$approvals" -gt 0 ]; then
+            echo "protected files changed with $OWNER's approval of $HEAD_SHA"
+          else
+            echo "::error::protected files changed without $OWNER approving commit $HEAD_SHA"
+            exit 1
+          fi
