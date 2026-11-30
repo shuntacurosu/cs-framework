@@ -119,3 +119,28 @@ def test_app_refuses_to_start_with_errors() -> None:
         App(concepts=BASE, reactions=[ping_logs(Then(Logging.log, line=v.nope))],
             entry=[Pinging.ping])
     assert info.value.concepts == BASE
+
+
+class Won(TypedDict):
+    score: int
+    prize: str
+
+
+class Lost(TypedDict):
+    score: int
+    reason: str
+
+
+class Playing(Concept):
+    """Play a round."""
+
+    @action
+    def play(self) -> Won | Lost:
+        return {"score": 1, "prize": "x"}
+
+
+def test_output_pattern_matching_several_outcomes_is_ambiguous() -> None:
+    shared = Reaction("Any", when=[When(Playing.play).out(score=v.s)], then=[Reject("x")])
+    assert "CS115" in codes([Playing()], [shared], [Playing.play])
+    exact = Reaction("Win", when=[When(Playing.play).out(prize=v.p)], then=[Reject("x")])
+    assert codes([Playing()], [exact], [Playing.play]) == []  # entries skip CS202

@@ -68,6 +68,10 @@ _RULES = [
     Rule("CS114", "error", "duplicate concept",
          "Each concept class has exactly one instance in an application.",
          "Register each concept once."),
+    Rule("CS115", "error", "ambiguous output pattern",
+         "Output patterns match every outcome that has the named fields, so a pattern "
+         "using only shared fields fires for success and failure alike.",
+         "Match at least one field that only the intended outcome has."),
     # --- graph properties (checked when the App is built) ---
     Rule("CS201", "warning", "unreachable action",
          "The action is not an entry and no reaction invokes it, so it can never run.",

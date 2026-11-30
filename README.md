@@ -132,6 +132,31 @@ permission deny rules for every protected path, and these hooks.
   shown in the session and written to `.csfw/handoff.md`.
 - `prompt` (UserPromptSubmit) restarts the budget when the user gives a new instruction.
 
+### The code of conduct is a csfw app
+
+`stop` and `prompt` are not hand-written policy. They feed hook events into
+`csfw.conduct`, an ordinary csfw application, and turn its decision into an exit code:
+
+```
+reaction AllowWhenAlreadyVerified
+  when Observing/stop_requested(workspace: ?w)
+  where Workspace/compare(workspace: ?w) => (verified: True)
+  then Finishing/allow()
+
+reaction CountFailure
+  when Observing/verified(limit: ?limit)
+  when Verifying/record() => (failure: ?f)
+  then Retrying/count(failure: ?f, limit: ?limit)
+```
+
+- Entries are hook events only; the agent has no action it can call.
+- Results come from the hook running the gate itself, never from the agent's account.
+- "Has anything changed?" is a fingerprint of the files, so shell edits count too.
+  An unchanged workspace that already passed may stop without rerunning the gate.
+- Every decision is logged with provenance in `.csfw/conduct/<session>.jsonl`.
+- The rules are checked like any app: definitions, exploration, and mutation testing
+  (`scripts/check_conduct.py`, part of this repository's gate).
+
 ## Commands
 
 | Command | Checks | Codes |

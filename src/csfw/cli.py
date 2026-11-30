@@ -24,10 +24,20 @@ from pathlib import Path
 from typing import Any
 
 from . import config as config_mod
+from . import persist
 from . import proposals as proposals_mod
+from .conduct import build_conduct
+from .conduct.concepts import Finishing, Observing, Verifying
 from .diagnostics import RULES, Diagnostic, SpecError, apply_allow
 from .explore import explore
-from .guard import STATE_DIR, GitError, changed_vs, compare_and_restore, snapshot
+from .guard import (
+    STATE_DIR,
+    GitError,
+    changed_vs,
+    compare_and_restore,
+    snapshot,
+    workspace_fingerprint,
+)
 from .lint import concept_files, lint_files
 from .mutate import BaselineError, mutate, run_tests
 from .scenario import run_scenarios
@@ -297,37 +307,52 @@ def hook_post(cfg: config_mod.Config) -> int:
     return 2
 
 
-def hook_stop(cfg: config_mod.Config) -> int:
-    """Stop: refuse to finish while the full gate fails, up to a retry budget.
+def _conduct_paths(cfg: config_mod.Config, data: dict[str, Any]) -> tuple[Path, Path]:
+    session = str(data.get("session_id") or "default")
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in session)
+    base = cfg.root / STATE_DIR / "conduct" / safe
+    return base.with_suffix(".state"), base.with_suffix(".jsonl")
 
-    Each failed attempt is counted per session. The agent is sent back to work until
-    the budget is spent or two attempts in a row fail identically (no progress); then
-    the work is handed to the user with a summary instead of looping.
+
+def hook_stop(cfg: config_mod.Config) -> int:
+    """Stop: the code of conduct (csfw.conduct) decides whether the agent may finish.
+
+    The hook only observes and executes: it reports the stop request with a
+    fingerprint of the files, runs the gate when the conduct demands it, reports the
+    real result, and turns the decision into an exit code. The rules themselves are
+    reactions, checked by the same gates as any csfw app.
     """
     data = _hook_input()
-    budget = StopBudget(cfg.root, str(data.get("session_id") or "default"), cfg.max_stop_retries)
-    diags, tests_ok, summary = _verify(cfg)
-    if not diags and tests_ok:
-        budget.reset()
-        return 0
-    failure = sorted(d.key for d in diags) + ([] if tests_ok else ["tests"])
-    attempt, stalled = budget.fail(failure)
+    state, log = _conduct_paths(cfg, data)
+    app = persist.load(build_conduct, state)
+    workspace = workspace_fingerprint(cfg.root)
+    flow = app.invoke(Observing.stop_requested, workspace=workspace)
+    persist.append_log(flow, log)
     report = io.StringIO()
-    _emit(diags, False, summary, report)
-    if attempt <= budget.limit and not stalled:
+    if flow.called(Verifying.demand):
+        diags, tests_ok, summary = _verify(cfg)
+        _emit(diags, False, summary, report)
+        failure = sorted(d.key for d in diags) + ([] if tests_ok else ["tests"])
+        flow = app.invoke(Observing.verified, workspace=workspace, passed=not failure,
+                          failure=failure, summary=summary, limit=cfg.max_stop_retries)
+        persist.append_log(flow, log)
+    persist.save(app, state)
+
+    if flow.called(Finishing.allow):
+        return 0
+    if flow.called(Finishing.deny):
+        denied = flow.output(Finishing.deny)
         sys.stderr.write(report.getvalue())
-        sys.stderr.write(f"\ncsfw verify failed (attempt {attempt}/{budget.limit}); "
-                         f"the work is not done.\n")
+        sys.stderr.write(f"\ncsfw verify failed (attempt {denied['attempt']}/"
+                         f"{denied['limit']}); the work is not done.\n")
         return 2
-    reason = ("the same failure repeated, so further attempts are unlikely to help"
-              if stalled else f"{budget.limit} attempts did not fix it")
+    reason = flow.output(Finishing.hand_off)["handoff"]
     handoff = cfg.root / STATE_DIR / "handoff.md"
-    handoff.parent.mkdir(parents=True, exist_ok=True)
-    handoff.write_text(f"# Handed off: {reason}\n\n```\n{report.getvalue()}```\n",
+    handoff.write_text(f"# Handed off: {reason}\n\n```\n{report.getvalue()}```\n"
+                       f"Decision trace: {log.relative_to(cfg.root).as_posix()}\n",
                        encoding="utf-8")
-    budget.reset()
     print(json.dumps({"systemMessage": (
-        f"csfw: stopped retrying because {reason}. Remaining problems: {summary}. "
+        f"csfw: stopped retrying because {reason}. "
         f"Details: {handoff.relative_to(cfg.root).as_posix()}")}))
     return 0
 
@@ -335,29 +360,11 @@ def hook_stop(cfg: config_mod.Config) -> int:
 def hook_prompt(cfg: config_mod.Config) -> int:
     """UserPromptSubmit: a new instruction from the user restarts the retry budget."""
     data = _hook_input()
-    StopBudget(cfg.root, str(data.get("session_id") or "default"), cfg.max_stop_retries).reset()
+    state, log = _conduct_paths(cfg, data)
+    app = persist.load(build_conduct, state)
+    persist.append_log(app.invoke(Observing.prompt_submitted), log)
+    persist.save(app, state)
     return 0
-
-
-class StopBudget:
-    def __init__(self, root: Path, session: str, limit: int) -> None:
-        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in session)
-        self.path = root / STATE_DIR / "stop" / f"{safe}.json"
-        self.limit = limit
-
-    def fail(self, failure: list[str]) -> tuple[int, bool]:
-        """Record a failed attempt; return (attempt number, stalled)."""
-        state: dict[str, Any] = {}
-        if self.path.is_file():
-            state = json.loads(self.path.read_text(encoding="utf-8"))
-        stalled = state.get("last") == failure
-        attempt = int(state.get("attempts", 0)) + 1
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({"attempts": attempt, "last": failure}), encoding="utf-8")
-        return attempt, stalled
-
-    def reset(self) -> None:
-        self.path.unlink(missing_ok=True)
 
 
 HOOKS = {

@@ -128,6 +128,10 @@ class _Validator:
                       f"fields {sorted(w.outputs)} are not all in one outcome "
                       f"({_outcome_summary(sig.outcomes)})", loc)
             return
+        if len(matching) > 1:
+            self.emit("CS115", f"{r.name}:{w.member.id}",
+                      f"fields {sorted(w.outputs)} match outcomes "
+                      f"{[o.name for o in matching]}; it would fire for all of them", loc)
         for name, value in w.outputs.items():
             self._pattern(r, value, matching[0].fields[name],
                           f"{w.member.id} output '{name}'", loc, bound, fresh)

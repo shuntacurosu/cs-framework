@@ -52,6 +52,7 @@ def stop(data: dict[str, object]) -> list[str]:
         ("csfw scenarios", [PY, "-m", "csfw", "scenarios"]),
         ("csfw explore", [PY, "-m", "csfw", "explore"]),
         ("csfw mutate", [PY, "-m", "csfw", "mutate", "--jobs", "4"]),
+        ("conduct mutate", [PY, "scripts/check_conduct.py"]),
     ]:
         ok, out = run(cmd)
         if not ok:

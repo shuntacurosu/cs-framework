@@ -235,6 +235,7 @@ class App:
             "concepts": {cls: snapshot_state(inst) for cls, inst in self._instances.items()},
             "fresh": dict(self._fresh),
             "next_record": self._next_record,
+            "flows": self._flows,
         }
 
     def restore(self, snap: Mapping[str, Any]) -> None:

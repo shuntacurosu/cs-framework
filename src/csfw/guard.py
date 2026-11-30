@@ -96,3 +96,30 @@ def _git(root: Path, args: list[str]) -> list[str]:
     if proc.returncode != 0:
         raise GitError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
     return [line for line in proc.stdout.splitlines() if line.strip()]
+
+
+_SKIP = {".git", ".venv", "venv", "__pycache__", "node_modules", STATE_DIR, ".pytest_cache",
+         ".ruff_cache", ".mypy_cache"}
+
+
+def workspace_fingerprint(root: Path) -> str:
+    """Hash of every file the project would track (git's view when available).
+
+    Used to tell whether anything changed since the gate last passed, no matter how
+    it changed: file tools, shell commands or a person.
+    """
+    try:
+        names = _git(root, ["ls-files", "--cached", "--others", "--exclude-standard"])
+        files = sorted({n for n in names if not (set(Path(n).parts) & _SKIP)})
+    except (GitError, OSError):
+        files = sorted(
+            p.relative_to(root).as_posix() for p in root.rglob("*")
+            if p.is_file() and not (set(p.relative_to(root).parts) & _SKIP)
+        )
+    digest = hashlib.sha256()
+    for name in files:
+        path = root / name
+        if not path.is_file():
+            continue  # deleted but still in the index
+        digest.update(name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()[:16]
