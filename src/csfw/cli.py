@@ -143,15 +143,18 @@ def cmd_proposals(cfg: config_mod.Config, as_json: bool) -> int:
     return 0
 
 
-def cmd_guard(cfg: config_mod.Config, as_json: bool, base: str | None) -> int:
+def cmd_guard(
+    cfg: config_mod.Config, as_json: bool, base: str | None, head: str | None = None
+) -> int:
     ref = base or cfg.base
     try:
-        changed = changed_vs(cfg.root, cfg.protected, ref)
+        changed = changed_vs(cfg.root, cfg.protected, ref, head)
     except GitError as exc:
         print(f"csfw guard: {exc}", file=sys.stderr)
         return 1
-    diags = [Diagnostic("CS602", rel, f"{rel} differs from {ref}") for rel in changed]
-    _emit(diags, as_json, f"csfw guard: {len(cfg.protected)} protected path(s) vs {ref}; "
+    target = f"{head} vs {ref}" if head else f"working tree vs {ref}"
+    diags = [Diagnostic("CS602", rel, f"{rel} differs ({target})") for rel in changed]
+    _emit(diags, as_json, f"csfw guard: {len(cfg.protected)} protected path(s), {target}; "
                           f"{_count(diags)}")
     return 1 if diags else 0
 
@@ -422,6 +425,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("verify")
     p_guard = sub.add_parser("guard")
     p_guard.add_argument("--base", default=None)
+    p_guard.add_argument("--head", default=None,
+                         help="compare two revisions instead of the working tree")
     sub.add_parser("proposals")
     sub.add_parser("spec")
     sub.add_parser("agent-settings")
@@ -454,7 +459,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "proposals":
         return cmd_proposals(cfg, args.json)
     if args.command == "guard":
-        return cmd_guard(cfg, args.json, args.base)
+        return cmd_guard(cfg, args.json, args.base, args.head)
     if args.command == "spec":
         return cmd_spec(cfg, args.json)
     if args.command == "agent-settings":

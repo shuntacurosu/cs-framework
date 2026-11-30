@@ -109,6 +109,16 @@ def test_changed_vs_base_revision(tmp_path: Path) -> None:
     (tmp_path / "free.py").write_text("changed", encoding="utf-8")
     assert changed_vs(tmp_path, ["req"], "HEAD") == ["req/a.py", "req/new.py"]
     assert changed_vs(tmp_path, [], "HEAD") == []
+    # Two revisions, as CI compares them with the base branch's own tooling: a pull
+    # request that also edits the guard's configuration is judged by the base's.
+    git(tmp_path, "switch", "-q", "-c", "pr")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "pr")
+    git(tmp_path, "switch", "-q", "-")
+    assert (tmp_path / "req" / "a.py").read_text(encoding="utf-8") == "A"
+    assert changed_vs(tmp_path, ["req"], "HEAD", "pr") == ["req/a.py", "req/new.py"]
+    assert changed_vs(tmp_path, ["free.py"], "HEAD", "pr") == ["free.py"]
+    assert changed_vs(tmp_path, ["req"], "HEAD", "HEAD") == []
     with pytest.raises(GitError):
         changed_vs(tmp_path, ["req"], "no-such-ref")
 
@@ -234,6 +244,9 @@ def test_guard_command(project: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert main(["--project", str(project), "--json", "guard", "--base", "HEAD"]) == 1
     (diag,) = json.loads(capsys.readouterr().out.split("\n", 1)[1])["diagnostics"]
     assert diag["key"] == "CS602 tinyreq.py"
+    git(project, "stash", "-q")
+    assert main(["--project", str(project), "guard", "--base", "HEAD", "--head", "HEAD"]) == 0
+    git(project, "stash", "pop", "-q")
     assert main(["--project", str(project), "guard", "--base", "nope"]) == 1
     assert "git diff" in capsys.readouterr().err
 

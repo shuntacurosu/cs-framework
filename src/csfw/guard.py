@@ -77,11 +77,21 @@ def compare_and_restore(root: Path, protected: Iterable[str]) -> list[str]:
     return sorted(changed)
 
 
-def changed_vs(root: Path, protected: Iterable[str], base: str) -> list[str]:
-    """Protected files that differ from ``base``, including uncommitted and untracked."""
+def changed_vs(
+    root: Path, protected: Iterable[str], base: str, head: str | None = None
+) -> list[str]:
+    """Protected files that differ from ``base``.
+
+    Without ``head`` the working tree is compared, including uncommitted and untracked
+    files. With ``head`` two revisions are compared, which lets CI run the base
+    branch's own csfw and configuration against a pull request's head, so the pull
+    request cannot weaken the check that judges it.
+    """
     paths = list(protected)
     if not paths:
         return []
+    if head is not None:
+        return sorted(set(_git(root, ["diff", "--name-only", base, head, "--", *paths])))
     diff = _git(root, ["diff", "--name-only", base, "--", *paths])
     untracked = _git(root, ["ls-files", "--others", "--exclude-standard", "--", *paths])
     return sorted(set(diff + untracked))
