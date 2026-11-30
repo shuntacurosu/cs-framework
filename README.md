@@ -115,7 +115,7 @@ are protected in layers, from weakest to strongest:
 | Permission rules | `Edit(/path/**)` deny rules, enforced by Claude Code in every mode | shell writes are covered only for redirects and a few commands |
 | Shell guard | `pre-shell` snapshots protected files, `post-shell` restores whatever the command changed (`CS602`) | a command could tamper with the snapshot too |
 | Sandbox | `sandbox.filesystem.denyWrite` | not available on native Windows |
-| **CI** | `csfw guard --base origin/<base>` fails a pull request that changes protected files unless the owner labels it `requirements-approved` | the real guarantee |
+| **CI + identity** | The agent works as a bot with neither admin rights nor the `workflow` scope. `requirements-guard` runs the base branch's own csfw (`csfw guard --base origin/<base> --head <sha>`) and passes protected-file changes only with the owner's approval of the exact head commit. CODEOWNERS, read by GitHub from the base branch, requires code-owner review | the real guarantee |
 
 ### Claude Code settings
 
