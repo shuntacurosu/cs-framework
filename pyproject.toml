@@ -49,6 +49,8 @@ module = "todo_requirements"
 paths = ["examples/todo/todo_requirements"]
 base = "HEAD"
 
+# Every suppression states why the rule does not apply; an entry that matches
+# nothing (CS901) or has no reason (CS902) fails the gate.
 [tool.csfw.allow]
 "CS202 Requesting/respond:Responded" = "a successful response is terminal: it goes back to the caller"
 "CS406 NoDoubleResponse" = "safety net that fires only when another reaction is wrong; test_safety_net proves it works"
